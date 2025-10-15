@@ -1,0 +1,252 @@
+<!DOCTYPE html>
+<html lang="bg">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Обяви за наеми</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet/dist/leaflet.css" />
+<link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster/dist/MarkerCluster.css" />
+<link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster/dist/MarkerCluster.Default.css" />
+<style>
+body { font-family: Arial, sans-serif; margin:0; padding:0; background:#f0f2f5; }
+header { background:#007BFF; color:white; padding:20px; text-align:center; box-shadow:0 2px 5px rgba(0,0,0,0.1); }
+main { max-width:1000px; margin:20px auto; padding:0 20px; }
+.add-listing, .filters { background:white; padding:20px; border-radius:10px; margin-bottom:20px; box-shadow:0 2px 8px rgba(0,0,0,0.1); }
+h2,h3 { margin-top:0; color:#333; }
+input, select, textarea, button { width:100%; padding:10px; margin-top:10px; margin-bottom:15px; border-radius:5px; border:1px solid #ccc; font-size:14px; }
+button { background:#007BFF; color:white; border:none; cursor:pointer; font-weight:bold; }
+button:hover { background:#0056b3; }
+.delete-btn { background:#FF4D4D; margin-top:10px; }
+.delete-btn:hover { background:#cc0000; }
+#listings { display:grid; grid-template-columns:repeat(auto-fit,minmax(280px,1fr)); gap:20px; }
+.listing { background:white; border-radius:10px; box-shadow:0 2px 8px rgba(0,0,0,0.1); overflow:hidden; display:flex; flex-direction:column; border-left:6px solid #007BFF; }
+.listing.apartment { border-left-color:#007BFF; } 
+.listing.house { border-left-color:#28a745; }
+.listing.room { border-left-color:#6f42c1; }
+.listing.floor { border-left-color:#17a2b8; }
+.listing.office { border-left-color:#fd7e14; }
+.listing.garage { border-left-color:#6c757d; }
+.listing.other { border-left-color:#ffc107; }
+.listing img { width:100%; height:180px; object-fit:cover; }
+.listing-content { padding:15px; flex:1; display:flex; flex-direction:column; }
+.listing-header { display:flex; align-items:center; gap:8px; margin-bottom:10px; }
+.listing-header img { width:24px; height:24px; }
+.listing-content h3 { margin:0; font-size:18px; }
+.listing-content p { margin:5px 0; flex:1; }
+.map-container { width:100%; height:180px; border-radius:8px; overflow:hidden; margin-top:10px; }
+.all-map-container { width:100%; height:400px; border-radius:10px; overflow:hidden; margin-bottom:20px; }
+@media (max-width:600px){
+.all-map-container{height:250px;}
+.listing img,.map-container{height:150px;}
+#listings{grid-template-columns:1fr; gap:15px;}
+input,select,textarea,button{font-size:13px;padding:8px;}
+}
+</style>
+</head>
+<body>
+<header>
+<h1>Обяви за отдаване под наем</h1>
+</header>
+<main>
+<div class="all-map-container" id="allListingsMap"></div>
+
+<div class="add-listing">
+<h2>Добави нова обява</h2>
+<input type="text" id="title" placeholder="Заглавие на обявата">
+<textarea id="description" placeholder="Описание"></textarea>
+<input type="text" id="location" placeholder="Местоположение (адрес или град)">
+<input type="text" id="price" placeholder="Цена (лв)">
+<select id="type">
+<option value="Апартамент">Апартамент</option>
+<option value="Къща">Къща</option>
+<option value="Стая">Стая</option>
+<option value="Етаж от къща">Етаж от къща</option>
+<option value="Офис">Офис</option>
+<option value="Гараж">Гараж</option>
+<option value="Други">Други</option>
+</select>
+<input type="file" id="image" accept="image/*">
+<button onclick="addListing()">Добави обява</button>
+</div>
+
+<div class="filters">
+<h2>Филтри и търсене</h2>
+<input type="text" id="searchKeyword" placeholder="Търсене по ключова дума" oninput="applyFilters()">
+<select id="filterType" onchange="applyFilters()">
+<option value="Всички">Всички типове</option>
+<option value="Апартамент">Апартамент</option>
+<option value="Къща">Къща</option>
+<option value="Стая">Стая</option>
+<option value="Етаж от къща">Етаж от къща</option>
+<option value="Офис">Офис</option>
+<option value="Гараж">Гараж</option>
+<option value="Други">Други</option>
+</select>
+<input type="number" id="filterMinPrice" placeholder="Минимална цена" oninput="applyFilters()">
+<input type="number" id="filterMaxPrice" placeholder="Максимална цена" oninput="applyFilters()">
+</div>
+
+<div id="listings"></div>
+</main>
+
+<script src="https://unpkg.com/leaflet/dist/leaflet.js"></script>
+<script src="https://unpkg.com/leaflet.markercluster/dist/leaflet.markercluster.js"></script>
+<script>
+const icons = {
+"Апартамент":"https://cdn-icons-png.flaticon.com/512/69/69955.png",
+"Къща":"https://cdn-icons-png.flaticon.com/512/69/69950.png",
+"Стая":"https://cdn-icons-png.flaticon.com/512/616/616408.png",
+"Етаж от къща":"https://cdn-icons-png.flaticon.com/512/258/258973.png",
+"Офис":"https://cdn-icons-png.flaticon.com/512/3135/3135715.png",
+"Гараж":"https://cdn-icons-png.flaticon.com/512/69/69934.png",
+"Други":"https://cdn-icons-png.flaticon.com/512/565/565547.png"
+};
+
+let allListings = JSON.parse(localStorage.getItem('listings')) || [];
+window.allMarkers=[];
+
+// Общата карта
+const allMap = L.map('allListingsMap').setView([42.6977,23.3219],12);
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:'&copy; OpenStreetMap contributors'}).addTo(allMap);
+
+// Marker Cluster
+const markersCluster = L.markerClusterGroup();
+allMap.addLayer(markersCluster);
+
+document.addEventListener('DOMContentLoaded', applyFilters);
+
+function addListing(){
+const title=document.getElementById('title').value;
+const description=document.getElementById('description').value;
+const location=document.getElementById('location').value;
+const price=document.getElementById('price').value;
+const type=document.getElementById('type').value;
+const imageInput=document.getElementById('image');
+const imageFile=imageInput.files[0];
+
+if(!title||!description||!location||!price){alert("Моля, попълнете всички полета!"); return;}
+const listing={title,description,location,price,type};
+if(imageFile){
+const reader=new FileReader();
+reader.onload=function(e){listing.image=e.target.result; saveListing(listing);}
+reader.readAsDataURL(imageFile);
+}else saveListing(listing);
+
+document.getElementById('title').value='';
+document.getElementById('description').value='';
+document.getElementById('location').value='';
+document.getElementById('price').value='';
+document.getElementById('type').value='Апартамент';
+document.getElementById('image').value='';
+}
+
+function saveListing(listing){
+allListings.unshift(listing);
+localStorage.setItem('listings',JSON.stringify(allListings));
+applyFilters();
+}
+
+function deleteListing(index){
+if(confirm("Сигурни ли сте, че искате да изтриете тази обява?")){
+allListings.splice(index,1);
+localStorage.setItem('listings',JSON.stringify(allListings));
+applyFilters();
+}
+}
+
+function displayListing(listing,index){
+const listingDiv=document.createElement('div');
+listingDiv.className='listing';
+switch(listing.type){
+case 'Апартамент': listingDiv.classList.add('apartment'); break;
+case 'Къща': listingDiv.classList.add('house'); break;
+case 'Стая': listingDiv.classList.add('room'); break;
+case 'Етаж от къща': listingDiv.classList.add('floor'); break;
+case 'Офис': listingDiv.classList.add('office'); break;
+case 'Гараж': listingDiv.classList.add('garage'); break;
+default: listingDiv.classList.add('other');
+}
+
+const imageHTML = listing.image ? `<img src="${listing.image}" alt="${listing.title}">` : '';
+const mapContainer = `<div id="map${index}" class="map-container" data-location="${listing.location}" data-title="${listing.title}"></div>`;
+
+listingDiv.innerHTML=`
+${imageHTML}
+<div class="listing-content">
+<div class="listing-header">
+<img src="${icons[listing.type]||icons["Други"]}" alt="${listing.type}">
+<h3>${listing.title} (${listing.type})</h3>
+</div>
+<p><strong>Местоположение:</strong> ${listing.location}</p>
+<p><strong>Цена:</strong> ${listing.price} лв</p>
+<p>${listing.description}</p>
+${mapContainer}
+<button class="delete-btn" onclick="deleteListing(${index})">Изтрий обявата</button>
+</div>
+`;
+document.getElementById('listings').appendChild(listingDiv);
+
+// Lazy load карта
+const mapEl = document.getElementById(`map${index}`);
+const observer = new IntersectionObserver(entries => {
+entries.forEach(entry=>{
+if(entry.isIntersecting && !mapEl.dataset.loaded){
+mapEl.dataset.loaded="true";
+const map=L.map(`map${index}`).setView([42.6977,23.3219],window.innerWidth<=600?14:15);
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:'&copy; OpenStreetMap contributors'}).addTo(map);
+
+fetch(`https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(mapEl.dataset.location)}`)
+.then(res=>res.json())
+.then(data=>{
+if(data&&data.length>0){
+const lat=data[0].lat;
+const lon=data[0].lon;
+map.setView([lat,lon],window.innerWidth<=600?14:15);
+L.marker([lat,lon]).addTo(map).bindPopup(`${mapEl.dataset.title}<br>${mapEl.dataset.location}`);
+}
+});
+observer.unobserve(mapEl);
+}
+});
+},{threshold:0.1});
+observer.observe(mapEl);
+}
+
+function updateAllListingsMap(){
+markersCluster.clearLayers();
+const isMobile = window.innerWidth <= 600;
+const listingsToMap = isMobile ? allListings.slice(0,20) : allListings;
+
+listingsToMap.forEach(listing=>{
+fetch(`https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(listing.location)}`)
+.then(res=>res.json())
+.then(data=>{
+if(data && data.length>0){
+const lat = data[0].lat;
+const lon = data[0].lon;
+const marker=L.marker([lat,lon]).bindPopup(`<strong>${listing.title}</strong><br>${listing.type}<br>${listing.price} лв<br>${listing.location}`);
+markersCluster.addLayer(marker);
+}
+})
+.catch(err=>console.log('Грешка при намиране на координати:',err));
+});
+}
+
+function applyFilters(){
+const typeFilter=document.getElementById('filterType').value;
+const minPrice=parseFloat(document.getElementById('filterMinPrice').value)||0;
+const maxPrice=parseFloat(document.getElementById('filterMaxPrice').value)||Infinity;
+const keyword=document.getElementById('searchKeyword').value.toLowerCase();
+document.getElementById('listings').innerHTML='';
+allListings.forEach((listing,index)=>{
+const price=parseFloat(listing.price);
+const matchesType=(typeFilter==='Всички'||listing.type===typeFilter);
+const matchesPrice=price>=minPrice && price<=maxPrice;
+const matchesKeyword=listing.title.toLowerCase().includes(keyword)||listing.description.toLowerCase().includes(keyword);
+if(matchesType && matchesPrice && matchesKeyword) displayListing(listing,index);
+});
+updateAllListingsMap();
+}
+</script>
+</body>
+</html>
